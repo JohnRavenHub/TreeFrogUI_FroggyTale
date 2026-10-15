@@ -2,14 +2,14 @@
 
 # 🥧 FroggyTale
 
-**Undertale on the GB300V2 / SF2000**
+**Undertale on GB300V2, SF2000, SF3000 and R36HD**
 
 </div>
 
 ---
 
 A port of [Butterscotch](https://github.com/ButterscotchRunner/Butterscotch) to the
-Ingenic JZ4775 handhelds — **GB300V2** and **SF2000**.
+Ingenic handhelds — **GB300V2 / SF2000** and Linux-based **SF3000 / R36HD**.
 
 Those consoles have **no GPU and no OpenGL**. This port supplies a software renderer
 that draws straight into the 320x240 RGB565 panel, plus the platform layer for firmware
@@ -24,13 +24,14 @@ Verified against **Undertale 1.08** (WAD version 16 / GameMaker: Studio 1.4.1767
 | Area | State |
 |---|---|
 | Core boots, loads the WAD, renders the game | Works |
+| SF3000 / R36HD PicoArch core | Experimental; requires user-provided `data.win` and atlas assets |
 | Background music from SD card | Works |
 | Text rendering at 320x240 | Works |
 | Desktop build of the software renderer | Compiles and runs, **output not yet verified** |
-| **Menu navigation (A / arrows)** | **Broken — see [Troubleshooting](#troubleshooting)** |
+| Undertale menu navigation | Not confirmed for the Linux core; behavior depends on the supplied game data |
 
-Read the broken row before you install: you will get in-game, but you cannot currently
-move the cursor in menus.
+The upstream trophy stub currently reports success. The older menu failure note below
+does not match the checked-in stub and is not treated as a confirmed fix or regression.
 
 ---
 
@@ -206,6 +207,27 @@ disables blending of glyph anti-aliasing against the background.
 
 ## Building from source
 
+### SF3000 / R36HD PicoArch Linux core
+
+With the `sf3000toolchain` and `picoarch` repositories beside this checkout, run:
+
+```bash
+tools/build_sf3000.sh
+```
+
+This creates `build/sf3000/butterscotch_libretro.so`. The core yields to PicoArch once per
+engine frame. Supply your own `game.unx` (or `data.win`), `ATLAS.BIN`, and
+`ATLAS.RGBA4444` in the content directory; game assets are not included. When launching
+the `.butterscotch` marker, the core also checks a hidden `.data/` subdirectory first,
+then the content directory for compatibility. Embedded sound effects and streamed OGG
+music use PicoArch audio.
+
+For Undertale's streamed audio, also copy all `.ogg` files from the Steam install's
+`Undertale/assets/` folder beside `game.unx` (or inside `.data/` when using the marker).
+The SF3000 core streams these tracks
+through PicoArch and maps the game's `music/name.ogg` references to Steam's `mus_name.ogg`
+filenames. The OGG files are user-provided and are not included in the core or release.
+
 The core is a static archive that `sf2000_multicore` links into the final `.sf2k`.
 Both steps need `MULTICORE_SRC`, because the core's Makefile pulls `libretro.h` and
 `deimos.h` from that tree:
@@ -273,7 +295,7 @@ build the frame ends in `tools/sw_present_sink.c`, which writes PNGs driven by
 
 | Symptom | Cause |
 |---|---|
-| **Menus do not respond to A / arrows** | **Known issue.** `obj_time_Step_1` calls `trophy_init()` every frame; unless it reports initialised, the step event returns early and `control_update()` never runs, so `control_check_pressed()` stays false and nothing is selectable. Being tracked. |
+| SF3000 content shows no sprites | The Linux port expects the user-provided `ATLAS.BIN` and `ATLAS.RGBA4444` beside the content. |
 | Black screen, core never loads | `bisrv.asd` loader missing or stale. Rebuild `sf2000_multicore` and run its `install` target. |
 | Text renders as solid white bars | You are on an older `.sf2k` without the coverage-downscale fix (see [How the rendering works](#how-the-rendering-works)). |
 | 1px strokes missing from glyphs | Same as above — needs area-coverage downscaling, not nearest-neighbour and not dilation. |

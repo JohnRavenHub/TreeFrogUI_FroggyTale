@@ -1,0 +1,33 @@
+PICOARCH ?= $(abspath ../picoarch)
+SF3000_TOOLCHAIN ?= $(abspath ../sf3000toolchain/mipsel-buildroot-linux-gnu_sdk-buildroot/opt/ext-toolchain/bin)
+SF3000_SYSROOT ?= $(abspath ../sf3000toolchain/mipsel-buildroot-linux-gnu_sdk-buildroot/mipsel-buildroot-linux-gnu/sysroot)
+override CC := $(SF3000_TOOLCHAIN)/mips-mti-linux-gnu-gcc
+override PLATFORM := sf3000
+override BACKEND := libretro
+override RENDERER := sw
+override AUDIO_BACKEND := none
+override VIDEO_BACKEND := none
+override DISABLE_LEGACY_GL := 1
+override DISABLE_MODERN_GL := 1
+
+SF3000_ARCH := -EL -mips32r2 -march=mips32r2 -mtune=74kc -mdspr2 -mfp32 -mhard-float -mlong-calls -G0 -fPIC -ffunction-sections -fdata-sections -fomit-frame-pointer -fno-strict-aliasing
+SF3000_SYSROOT_FLAGS := --sysroot=$(SF3000_SYSROOT) -idirafter $(SF3000_SYSROOT)/usr/include
+
+include Makefile
+
+override CFLAGS += $(SF3000_SYSROOT_FLAGS) $(SF3000_ARCH) -O2
+override SYSCFLAGS += $(SF3000_SYSROOT_FLAGS)
+override INCLUDES += -I$(PICOARCH)/libretro-common/include
+override INCLUDES += -Isrc/sf2000
+override DEFINES += -DPLATFORM_SF3000
+override SRCS += $(PICOARCH)/libretro-common/libco/libco.c src/sf2000/sf2000_audio.c src/sf2000/stb_impl.c vendor/stb/vorbis/stb_vorbis.c
+
+OBJS := $(addprefix build/,$(SRCS))
+OBJS := $(OBJS:%=%.$(OBJ_EXT))
+
+build/sf3000/butterscotch_libretro.so: $(OBJS)
+	@mkdir -p $(dir $@)
+	$(_CC) $(SF3000_SYSROOT_FLAGS) $(SF3000_ARCH) -shared -Wl,--gc-sections -o $@ $(OBJS) $(LIBS) -lm
+
+.PHONY: sf3000
+sf3000: build/sf3000/butterscotch_libretro.so

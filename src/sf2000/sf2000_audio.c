@@ -25,6 +25,7 @@ typedef struct {
 } stb_vorbis_info;
 
 extern stb_vorbis *stb_vorbis_open_filename(const char *filename, int *error, const stb_vorbis_alloc *alloc_buffer);
+extern stb_vorbis *stb_vorbis_open_memory(const unsigned char *data, int len, int *error, const stb_vorbis_alloc *alloc_buffer);
 extern stb_vorbis_info stb_vorbis_get_info(stb_vorbis *f);
 extern int stb_vorbis_get_samples_short_interleaved(stb_vorbis *f, int channels, short *buffer, int num_shorts);
 extern int stb_vorbis_seek_start(stb_vorbis *f);
@@ -34,8 +35,8 @@ extern void stb_vorbis_close(stb_vorbis *f);
 #define SF2000_AUDIO_RATE 22050
 #define SF2000_AUDIO_CHANNELS 2
 
-/* 22050 Hz / 60 fps ~= 368 frames per tick */
-#define SAMPLES_PER_FRAME (SF2000_AUDIO_RATE / 60)
+/* Distribute the fractional 367.5 samples/frame across alternating frames. */
+#define MAX_SAMPLES_PER_FRAME ((SF2000_AUDIO_RATE + 59) / 60)
 
 #define AUDIO_STREAM_INDEX_BASE 300000
 #define SOUND_INSTANCE_ID_BASE 100000
@@ -87,6 +88,27 @@ static bool parseWavHeader(const uint8_t* data, uint32_t size,
             *outChannels > 0 && *outSampleRate > 0 && *outBitsPerSample == 16);
 }
 
+static char* resolveAudioPath(FileSystem* fs, const char* filename) {
+    char* path = fs->vtable->resolvePath(fs, filename);
+    FILE* f = path ? fopen(path, "rb") : NULL;
+    if (f) { fclose(f); return path; }
+    free(path);
+
+    const char* base = strrchr(filename, '/');
+    base = base ? base + 1 : filename;
+    size_t n = strlen(base);
+    if (strncmp(filename, "music/", 6) != 0 || n <= 4 ||
+        strcasecmp(base + n - 4, ".ogg") != 0) return NULL;
+    char mapped[512];
+    int len = snprintf(mapped, sizeof(mapped), "mus_%s", base);
+    if (len <= 0 || (size_t)len >= sizeof(mapped)) return NULL;
+    path = fs->vtable->resolvePath(fs, mapped);
+    f = path ? fopen(path, "rb") : NULL;
+    if (f) fclose(f);
+    else { free(path); path = NULL; }
+    return path;
+}
+
 typedef struct {
     bool active;
     char* filePath;
@@ -114,7 +136,7 @@ typedef struct {
     /* For streamed BGM (OGG Vorbis) */
     bool isStream;
     stb_vorbis* vorbis;
-    int16_t streamScratch[1024];
+    int16_t streamScratch[4096];
     int32_t scratchSamples;
     int32_t scratchPos;
 } SoundSlot;
@@ -129,6 +151,7 @@ struct Sf2000AudioSystem {
 };
 
 static Sf2000AudioSystem* s_audio = NULL;
+static uint32_t s_sample_phase;
 
 /* External callback to libretro frontend in main.c */
 extern void sf2000_send_audio(const int16_t *samples, unsigned frames);
@@ -165,10 +188,21 @@ static void sf2000AudioUpdate(AudioSystem* audio, float deltaTime) {
 }
 
 static int32_t sf2000AudioCreateStream(AudioSystem* audio, const char* filename) {
-    (void)audio;
-    (void)filename;
-    /* Do not create streams on SF2000 - Vorbis decoding kills CPU performance */
-    return -1;
+    Sf2000AudioSystem* sys = (Sf2000AudioSystem*)audio;
+    int32_t freeSlot = -1;
+    for (int i = 0; i < MAX_AUDIO_STREAMS; i++)
+        if (!sys->streams[i].active) { freeSlot = i; break; }
+    if (freeSlot < 0 || !filename || !sys->fileSystem) return -1;
+
+    /* Undertale's GML uses music/name.ogg; its Linux package names these
+     * same tracks mus_name.ogg beside game.unx. */
+    char* path = resolveAudioPath(sys->fileSystem, filename);
+    if (!path) return -1;
+    sys->streams[freeSlot].active = true;
+    sys->streams[freeSlot].filePath = path;
+    sys->streams[freeSlot].initialGain = 1.0f;
+    sys->streams[freeSlot].initialPitch = 1.0f;
+    return AUDIO_STREAM_INDEX_BASE + freeSlot;
 }
 
 static bool sf2000AudioDestroyStream(AudioSystem* audio, int32_t streamIndex) {
@@ -240,6 +274,9 @@ static int32_t sf2000AudioPlaySound(AudioSystem* audio, int32_t soundIndex, int3
     }
 
     slot->active = false;
+    slot->isStream = false;
+    slot->vorbis = NULL;
+    slot->pcmData = NULL;
     slot->paused = false;
     slot->loop = loop;
     slot->instanceId = sys->nextInstanceId++;
@@ -250,8 +287,18 @@ static int32_t sf2000AudioPlaySound(AudioSystem* audio, int32_t soundIndex, int3
     slot->pitch = 1.0f;
 
     if (isStream) {
-        /* BGM streaming is disabled to prevent severe CPU lag on soft-float MIPS */
-        return -1;
+        int error = 0;
+        slot->vorbis = stb_vorbis_open_filename((char*)streamPath, &error, NULL);
+        if (!slot->vorbis) return -1;
+        stb_vorbis_info info = stb_vorbis_get_info(slot->vorbis);
+        slot->isStream = true;
+        slot->channels = 2;
+        slot->sampleRate = (int32_t)info.sample_rate;
+        slot->gain = sys->streams[soundIndex - AUDIO_STREAM_INDEX_BASE].initialGain;
+        slot->pitch = sys->streams[soundIndex - AUDIO_STREAM_INDEX_BASE].initialPitch;
+        slot->scratchSamples = slot->scratchPos = 0;
+        slot->active = true;
+        return slot->instanceId;
     }
 
     /* Embedded SFX path */
@@ -278,6 +325,41 @@ static int32_t sf2000AudioPlaySound(AudioSystem* audio, int32_t soundIndex, int3
                 slot->active = true;
                 return slot->instanceId;
             }
+            int error = 0;
+            slot->vorbis = stb_vorbis_open_memory(entry->data, (int)entry->dataSize, &error, NULL);
+            if (slot->vorbis) {
+                stb_vorbis_info info = stb_vorbis_get_info(slot->vorbis);
+                slot->isStream = true;
+                slot->channels = 2;
+                slot->sampleRate = (int32_t)info.sample_rate;
+                slot->gain = sound->volume;
+                slot->pitch = sound->pitch;
+                slot->scratchSamples = slot->scratchPos = 0;
+                slot->active = true;
+                return slot->instanceId;
+            }
+        }
+    } else {
+        char filename[512];
+        const char* file = sound->file;
+        if (!file || !file[0]) return -1;
+        size_t n = strlen(file);
+        if (strchr(file, '.')) snprintf(filename, sizeof(filename), "%s", file);
+        else snprintf(filename, sizeof(filename), "%s.ogg", file);
+        char* path = resolveAudioPath(sys->fileSystem, filename);
+        int error = 0;
+        slot->vorbis = path ? stb_vorbis_open_filename(path, &error, NULL) : NULL;
+        free(path);
+        if (slot->vorbis) {
+            stb_vorbis_info info = stb_vorbis_get_info(slot->vorbis);
+            slot->isStream = true;
+            slot->channels = 2;
+            slot->sampleRate = (int32_t)info.sample_rate;
+            slot->gain = sound->volume;
+            slot->pitch = sound->pitch;
+            slot->scratchSamples = slot->scratchPos = 0;
+            slot->active = true;
+            return slot->instanceId;
         }
     }
 
@@ -457,41 +539,85 @@ Sf2000AudioSystem* Sf2000AudioSystem_create(DataWin* dataWin) {
     sys->base.dw = dataWin;
     sys->nextInstanceId = SOUND_INSTANCE_ID_BASE;
     sys->masterGain = 1.0f;
+    s_sample_phase = 0;
     s_audio = sys;
     return sys;
 }
 
 /* Mix buffer for 1 video frame */
-static int32_t s_mixAccum[SAMPLES_PER_FRAME * SF2000_AUDIO_CHANNELS];
-static int16_t s_mixOut[SAMPLES_PER_FRAME * SF2000_AUDIO_CHANNELS];
+static int32_t s_mixAccum[MAX_SAMPLES_PER_FRAME * SF2000_AUDIO_CHANNELS];
+static int16_t s_mixOut[MAX_SAMPLES_PER_FRAME * SF2000_AUDIO_CHANNELS];
+
+static unsigned samples_this_frame(void) {
+    s_sample_phase += SF2000_AUDIO_RATE;
+    unsigned samples = s_sample_phase / 60;
+    s_sample_phase %= 60;
+    return samples;
+}
 
 void Sf2000AudioSystem_renderFrame(void) {
     if (!s_audio) return;
 
+    unsigned frameSamples = samples_this_frame();
     memset(s_mixAccum, 0, sizeof(s_mixAccum));
 
     for (int i = 0; i < MAX_SOUND_INSTANCES; i++) {
         SoundSlot* slot = &s_audio->slots[i];
         if (!slot->active || slot->paused) continue;
 
-        if (slot->isStream) {
-            slot->active = false;
-            continue;
-        }
-
         float effectiveGain = slot->gain * s_audio->masterGain;
         effectiveGain *= AudioSystem_soundGroupGain(&s_audio->base, slot->soundIndex);
         int32_t gainQ12 = (int32_t)(effectiveGain * 4096.0f);
         if (gainQ12 <= 0) continue;
 
-        /* Embedded SFX */
-        if (!slot->pcmData) continue;
-
         /* Fixed point resampling ratio: (sampleRate * pitch) / 22050 */
         uint32_t step = (uint32_t)(((uint64_t)slot->sampleRate * (uint32_t)(slot->pitch * 65536.0f)) / SF2000_AUDIO_RATE);
         if (step == 0) step = 65536;
 
-        for (int s = 0; s < SAMPLES_PER_FRAME; s++) {
+        if (slot->isStream && slot->vorbis) {
+            const int capacity = (int)(sizeof(slot->streamScratch) / sizeof(slot->streamScratch[0]) / 2);
+            double ratio = (double)slot->sampleRate * slot->pitch / SF2000_AUDIO_RATE;
+            if (ratio < 0.01) ratio = 1.0;
+            uint32_t stepStream = (uint32_t)(ratio * 65536.0);
+            if (!stepStream) stepStream = 1;
+            uint32_t maxPhase = slot->samplePosFrac + (frameSamples - 1) * stepStream;
+            int needed = (int)(maxPhase >> 16) + 2;
+            while (slot->scratchSamples < needed && slot->scratchSamples < capacity) {
+                int got = stb_vorbis_get_samples_short_interleaved(slot->vorbis, 2,
+                    slot->streamScratch + slot->scratchSamples * 2,
+                    (capacity - slot->scratchSamples) * 2);
+                if (got <= 0) {
+                    if (slot->loop && stb_vorbis_seek_start(slot->vorbis)) continue;
+                    break;
+                }
+                slot->scratchSamples += got;
+            }
+            for (unsigned s = 0; s < frameSamples; s++) {
+                uint32_t idx = slot->samplePosFrac >> 16;
+                if ((int)idx >= slot->scratchSamples) break;
+                uint32_t frac = slot->samplePosFrac & 0xffff;
+                int next = idx + 1 < (uint32_t)slot->scratchSamples ? (int)idx + 1 : (int)idx;
+                for (int ch = 0; ch < 2; ch++) {
+                    int32_t a = slot->streamScratch[idx * 2 + ch];
+                    int32_t b = slot->streamScratch[next * 2 + ch];
+                    int32_t sample = a + (int32_t)(((int64_t)(b - a) * frac) >> 16);
+                    s_mixAccum[s * 2 + ch] += (sample * gainQ12) >> 12;
+                }
+                slot->samplePosFrac += stepStream;
+            }
+            int consumed = (int)(slot->samplePosFrac >> 16);
+            if (consumed > slot->scratchSamples) consumed = slot->scratchSamples;
+            slot->scratchSamples -= consumed;
+            slot->samplePosFrac &= 0xffff;
+            if (consumed && slot->scratchSamples)
+                memmove(slot->streamScratch, slot->streamScratch + consumed * 2,
+                    (size_t)slot->scratchSamples * 2 * sizeof(int16_t));
+            if (slot->scratchSamples == 0 && !slot->loop && consumed == 0)
+                slot->active = false;
+            continue;
+        }
+        if (!slot->pcmData) continue;
+        for (unsigned s = 0; s < frameSamples; s++) {
             if (slot->samplePos >= slot->totalSamples) {
                 if (slot->loop) {
                     slot->samplePos = 0;
@@ -519,12 +645,12 @@ void Sf2000AudioSystem_renderFrame(void) {
     }
 
     /* Clamp to 16-bit PCM and send to frontend */
-    for (int i = 0; i < SAMPLES_PER_FRAME * SF2000_AUDIO_CHANNELS; i++) {
+    for (unsigned i = 0; i < frameSamples * SF2000_AUDIO_CHANNELS; i++) {
         int32_t val = s_mixAccum[i];
         if (val > 32767) val = 32767;
         else if (val < -32768) val = -32768;
         s_mixOut[i] = (int16_t)val;
     }
 
-    sf2000_send_audio(s_mixOut, SAMPLES_PER_FRAME);
+    sf2000_send_audio(s_mixOut, frameSamples);
 }

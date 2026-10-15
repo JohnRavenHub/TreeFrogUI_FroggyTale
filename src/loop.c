@@ -55,6 +55,8 @@
 #include "overlay_file_system.h"
 #if defined(PLATFORM_SF2000)
 #include "sf2000_audio.h"
+#elif defined(PLATFORM_SF3000)
+#include "sf2000_audio.h"
 #elif defined(USE_OPENAL)
 #include "al_audio_system.h"
 #elif defined(USE_MINIAUDIO)
@@ -1001,6 +1003,8 @@ int loop(CommandLineArgs args, const char *argv0) {
             audioSystem = (AudioSystem*) NoopAudioSystem_create();
         } else {
 #if defined(PLATFORM_SF2000)
+            audioSystem = (AudioSystem*) Sf2000AudioSystem_create(dataWin);
+#elif defined(PLATFORM_SF3000)
             audioSystem = (AudioSystem*) Sf2000AudioSystem_create(dataWin);
 #elif defined(USE_OPENAL)
             audioSystem = (AudioSystem*) AlAudioSystem_create();

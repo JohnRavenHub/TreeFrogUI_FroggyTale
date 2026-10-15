@@ -62,8 +62,9 @@
 #endif
 
 #ifdef PLATFORM_SF2000
-/* Defined in src/sf2000/main.c; forwards one frame to retro_video_refresh_cb. */
 extern void sf2000_present_frame(const void* pixels, unsigned w, unsigned h, unsigned pitch);
+#elif defined(PLATFORM_SF3000)
+extern void libretro_present_frame(const void* pixels, unsigned w, unsigned h, unsigned pitch);
 #else
 /* Host builds (BACKEND=sw) link a test harness that defines this and writes the frame
  * out, so the same renderer code can be diffed against the GL reference output. */
@@ -166,7 +167,7 @@ void SwRenderer_setAssetDir(const char* dir) {
     snprintf(g_assetDir, sizeof(g_assetDir), "%s", dir);
 }
 
-#ifdef PLATFORM_SF2000
+#if defined(PLATFORM_SF2000) || defined(PLATFORM_SF3000)
 #define SW_ASSET_DIR_ENV 0
 #else
 /* Host test builds have no ROM directory, so allow SW_ASSET_DIR to point at the
@@ -196,6 +197,9 @@ void SwRenderer_present(void) {
 #ifdef PLATFORM_SF2000
     sf2000_present_frame(g_sw->fb, (unsigned)g_sw->fbW, (unsigned)g_sw->fbH,
                          (unsigned)g_sw->fbW);
+#elif defined(PLATFORM_SF3000)
+    libretro_present_frame(g_sw->fb, (unsigned)g_sw->fbW, (unsigned)g_sw->fbH,
+                           (unsigned)g_sw->fbW);
 #else
     sw_renderer_present_sink(g_sw->fb, (unsigned)g_sw->fbW, (unsigned)g_sw->fbH,
                              (unsigned)g_sw->fbW);
@@ -1285,7 +1289,7 @@ static void swInit(Renderer* renderer, DataWin* dataWin) {
 
     if (!sw->atlasOpen) {
         if (SwAtlas_open(&sw->atlas, g_assetDir)) {
-            sw->atlas.cacheBudget = 12u * 1024u * 1024u;   /* 12 MB of the 58 MiB heap */
+            sw->atlas.cacheBudget = 3u * 1024u * 1024u;    /* Keep peak use modest on low-RAM handhelds. */
             sw->atlasOpen = true;
             logInfo("SW renderer: atlas opened from %s (%u blocks)\n",
                     g_assetDir, sw->atlas.count);
