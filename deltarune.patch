@@ -1,6 +1,5 @@
-diff -ruN a/src/backends/libretro.c b/src/backends/libretro.c
---- a/src/backends/libretro.c	2026-12-29 23:07:21.149827227 +0000
-+++ b/src/backends/libretro.c	2026-12-29 23:07:21.170819625 +0000
+--- a/src/backends/libretro.c
++++ b/src/backends/libretro.c
 @@ -1,5 +1,6 @@
  #include <libretro.h>
  #include <stdarg.h>
@@ -56,9 +55,8 @@ diff -ruN a/src/backends/libretro.c b/src/backends/libretro.c
  
  void platformLog(const logType type, const char *format, va_list args) {
      (void)type; vfprintf(stderr, format, args);
-diff -ruN a/src/data_win.c b/src/data_win.c
---- a/src/data_win.c	2026-12-29 23:07:21.150002778 +0000
-+++ b/src/data_win.c	2026-12-29 23:07:21.170831147 +0000
+--- a/src/data_win.c
++++ b/src/data_win.c
 @@ -2614,9 +2614,13 @@
  
  static void resolveExternalTextures(BinaryReader* reader, DataWin* dw) {
@@ -82,9 +80,8 @@ diff -ruN a/src/data_win.c b/src/data_win.c
  }
  
  static void parseTXTR(BinaryReader* reader, DataWin* dw, size_t chunkEnd, bool loadTextureDataLazily) {
-diff -ruN a/src/loop.c b/src/loop.c
---- a/src/loop.c	2026-12-29 23:07:21.150654393 +0000
-+++ b/src/loop.c	2026-12-29 23:07:21.171203076 +0000
+--- a/src/loop.c
++++ b/src/loop.c
 @@ -606,7 +606,7 @@
              options.parseTxtr = false;
          } while(0);
@@ -94,9 +91,8 @@ diff -ruN a/src/loop.c b/src/loop.c
          if (!args.headless)
              options.parseAudo = true;
  #endif
-diff -ruN a/src/sf2000/sf2000_audio.c b/src/sf2000/sf2000_audio.c
---- a/src/sf2000/sf2000_audio.c	2026-12-29 23:07:21.151491700 +0000
-+++ b/src/sf2000/sf2000_audio.c	2026-12-29 23:07:21.173836613 +0000
+--- a/src/sf2000/sf2000_audio.c
++++ b/src/sf2000/sf2000_audio.c
 @@ -36,7 +36,14 @@
  #define SF2000_AUDIO_CHANNELS 2
  
@@ -121,7 +117,59 @@ diff -ruN a/src/sf2000/sf2000_audio.c b/src/sf2000/sf2000_audio.c
      int32_t scratchSamples;
      int32_t scratchPos;
  } SoundSlot;
-@@ -549,6 +556,18 @@
+@@ -156,6 +163,27 @@
+ /* External callback to libretro frontend in main.c */
+ extern void sf2000_send_audio(const int16_t *samples, unsigned frames);
+ 
++/* Sounds outside group 0 live in audiogroupN.dat, loaded on first use. */
++#define MAX_AUDIO_GROUPS 16
++static DataWin* s_groups[MAX_AUDIO_GROUPS];
++
++static DataWin* groupData(Sf2000AudioSystem* sys, int32_t g) {
++    if (g <= 0) return sys->base.dw;
++    if (g >= MAX_AUDIO_GROUPS) return NULL;
++    if (!s_groups[g]) {
++        char name[32];
++        snprintf(name, sizeof(name), "audiogroup%d.dat", (int)g);
++        if (!sys->fileSystem->vtable->fileExists(sys->fileSystem, name)) return NULL;
++        DataWinParserOptions options = {0};
++        options.parseAudo = true;
++        options.lazyLoadAudio = sys->base.dw->lazyLoadAudio;
++        char* path = sys->fileSystem->vtable->resolvePath(sys->fileSystem, name);
++        s_groups[g] = DataWin_parse(path, options);
++        free(path);
++    }
++    return s_groups[g];
++}
++
+ static void sf2000AudioInit(AudioSystem* audio, DataWin* dataWin, FileSystem* fileSystem) {
+     Sf2000AudioSystem* sys = (Sf2000AudioSystem*)audio;
+     sys->base.dw = dataWin;
+@@ -171,6 +199,9 @@
+             sys->slots[i].vorbis = NULL;
+         }
+     }
++    for (int i = 1; i < MAX_AUDIO_GROUPS; i++) {
++        if (s_groups[i]) { DataWin_free(s_groups[i]); s_groups[i] = NULL; }
++    }
+     for (int i = 0; i < MAX_AUDIO_STREAMS; i++) {
+         if (sys->streams[i].active && sys->streams[i].filePath) {
+             free(sys->streams[i].filePath);
+@@ -307,9 +338,10 @@
+     bool isCompressed = (sound->flags & AUDIO_ENTRY_FLAG_IS_COMPRESSED) != 0;
+     bool inAudo = !isRegular || isEmbedded || isCompressed;
+ 
+-    if (inAudo && sound->audioFile >= 0 && (uint32_t)sound->audioFile < dw->audo.count) {
+-        DataWin_loadAudoIfNeeded(dw, (uint32_t)sound->audioFile);
+-        AudioEntry* entry = &dw->audo.entries[sound->audioFile];
++    DataWin* group = inAudo ? groupData(sys, sound->audioGroup) : NULL;
++    if (group && sound->audioFile >= 0 && (uint32_t)sound->audioFile < group->audo.count) {
++        DataWin_loadAudoIfNeeded(group, (uint32_t)sound->audioFile);
++        AudioEntry* entry = &group->audo.entries[sound->audioFile];
+         if (entry->present && entry->data) {
+             const uint8_t* audioData = NULL;
+             uint32_t audioLen = 0;
+@@ -549,6 +581,18 @@
  static int16_t s_mixOut[MAX_SAMPLES_PER_FRAME * SF2000_AUDIO_CHANNELS];
  
  static unsigned samples_this_frame(void) {
@@ -140,9 +188,8 @@ diff -ruN a/src/sf2000/sf2000_audio.c b/src/sf2000/sf2000_audio.c
      s_sample_phase += SF2000_AUDIO_RATE;
      unsigned samples = s_sample_phase / 60;
      s_sample_phase %= 60;
-diff -ruN a/src/sf3000/main.c b/src/sf3000/main.c
---- a/src/sf3000/main.c	2026-12-29 23:07:21.151529392 +0000
-+++ b/src/sf3000/main.c	2026-12-29 23:07:21.174008965 +0000
+--- a/src/sf3000/main.c
++++ b/src/sf3000/main.c
 @@ -55,7 +55,7 @@
  void retro_get_system_av_info(struct retro_system_av_info *info) {
      memset(info, 0, sizeof(*info));
@@ -157,13 +204,12 @@ diff -ruN a/src/sf3000/main.c b/src/sf3000/main.c
      enum retro_pixel_format format = RETRO_PIXEL_FORMAT_RGB565;
      if (environment_cb) environment_cb(RETRO_ENVIRONMENT_SET_PIXEL_FORMAT, &format);
 -    SwRendererConfig config = {WIDTH, HEIGHT, 3 * 1024 * 1024, false, false};
-+    SwRendererConfig config = {WIDTH, HEIGHT, 32 * 1024 * 1024, false, false};
++    SwRendererConfig config = {WIDTH, HEIGHT, 64 * 1024 * 1024, false, false};
      SwRenderer_setConfig(&config);
  
      CommandLineArgs args = {0};
-diff -ruN a/src/sw_renderer/atlas.c b/src/sw_renderer/atlas.c
---- a/src/sw_renderer/atlas.c	2026-12-29 23:07:21.151593460 +0000
-+++ b/src/sw_renderer/atlas.c	2026-12-29 23:07:21.174171506 +0000
+--- a/src/sw_renderer/atlas.c
++++ b/src/sw_renderer/atlas.c
 @@ -100,6 +100,9 @@
      atlas->pixels = fopen(path, "rb");
      if (!atlas->pixels) { free(recs); return false; }
@@ -235,9 +281,8 @@ diff -ruN a/src/sw_renderer/atlas.c b/src/sw_renderer/atlas.c
      atlas->cacheBytes += b->bytes;
      atlas->blockCount++;
      return b;
-diff -ruN a/src/sw_renderer/atlas.h b/src/sw_renderer/atlas.h
---- a/src/sw_renderer/atlas.h	2026-12-29 23:07:21.151602555 +0000
-+++ b/src/sw_renderer/atlas.h	2026-12-29 23:07:21.174183904 +0000
+--- a/src/sw_renderer/atlas.h
++++ b/src/sw_renderer/atlas.h
 @@ -64,6 +64,8 @@
      FILE*    pixels;
  
@@ -247,9 +292,8 @@ diff -ruN a/src/sw_renderer/atlas.h b/src/sw_renderer/atlas.h
      uint32_t cacheBytes;
      uint32_t cacheBudget;
      uint32_t blockCount;
-diff -ruN a/src/sw_renderer/sw_renderer.c b/src/sw_renderer/sw_renderer.c
---- a/src/sw_renderer/sw_renderer.c	2026-12-29 23:07:21.151610190 +0000
-+++ b/src/sw_renderer/sw_renderer.c	2026-12-29 23:07:21.174192199 +0000
+--- a/src/sw_renderer/sw_renderer.c
++++ b/src/sw_renderer/sw_renderer.c
 @@ -105,8 +105,12 @@
      return (uint16_t)((r5 << 11) | (g6 << 5) | b5);
  }
@@ -483,9 +527,8 @@ diff -ruN a/src/sw_renderer/sw_renderer.c b/src/sw_renderer/sw_renderer.c
      fillRect(sw, 0, 0, sw->targetW, sw->targetH, color, alpha);
  }
  
-diff -ruN a/src/sw_renderer/sw_renderer.h b/src/sw_renderer/sw_renderer.h
---- a/src/sw_renderer/sw_renderer.h	2026-12-29 23:07:21.151633876 +0000
-+++ b/src/sw_renderer/sw_renderer.h	2026-12-29 23:07:21.174221774 +0000
+--- a/src/sw_renderer/sw_renderer.h
++++ b/src/sw_renderer/sw_renderer.h
 @@ -46,4 +46,7 @@
  /* Called by platformSwapBuffers() once per frame, from loop(). */
  void SwRenderer_present(void);
@@ -494,3 +537,14 @@ diff -ruN a/src/sw_renderer/sw_renderer.h b/src/sw_renderer/sw_renderer.h
 +void SwRenderer_takeStats(uint32_t* misses, uint32_t* cachedKB, uint32_t* budgetKB);
 +
  #endif /* _BS_SW_RENDERER_H_ */
+--- a/Makefile.sf3000
++++ b/Makefile.sf3000
+@@ -15,7 +15,7 @@
+ 
+ include Makefile
+ 
+-override CFLAGS += $(SF3000_SYSROOT_FLAGS) $(SF3000_ARCH) -O2
++override CFLAGS += $(SF3000_SYSROOT_FLAGS) $(SF3000_ARCH) -O3
+ override SYSCFLAGS += $(SF3000_SYSROOT_FLAGS)
+ override INCLUDES += -I$(PICOARCH)/libretro-common/include
+ override INCLUDES += -Isrc/sf2000
