@@ -1,0 +1,29 @@
+name: Build SF3000 core
+on: workflow_dispatch
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: froggytale
+      - name: Apply Deltarune fixes
+        run: cd froggytale && patch -p1 < deltarune.patch
+      - name: Get toolchain
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download sf3000_toolchain_v0.1 -R game-de-it/sf3000 -p '*.tar.gz'
+          mkdir sf3000toolchain
+          tar xzf *.tar.gz -C sf3000toolchain
+          cd sf3000toolchain/mipsel-buildroot-linux-gnu_sdk-buildroot && ./relocate-sdk.sh
+      - name: Get PicoArch headers
+        run: |
+          git clone -b r36sx https://github.com/tzubertowski/TreeFrogUI_picoarch.git picoarch
+          git -C picoarch submodule update --init libretro-common
+      - name: Build
+        run: cd froggytale && make -f Makefile.sf3000 sf3000 -j"$(nproc)"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: butterscotch-core
+          path: froggytale/build/sf3000/butterscotch_libretro.so
