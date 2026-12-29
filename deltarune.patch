@@ -1,6 +1,6 @@
-diff -ru /tmp/orig/src/backends/libretro.c ./src/backends/libretro.c
---- /tmp/orig/src/backends/libretro.c	2026-12-29 19:49:05.619931289 +0000
-+++ ./src/backends/libretro.c	2026-12-29 19:49:05.648117150 +0000
+diff -ruN a/src/backends/libretro.c b/src/backends/libretro.c
+--- a/src/backends/libretro.c	2026-12-29 23:07:21.149827227 +0000
++++ b/src/backends/libretro.c	2026-12-29 23:07:21.170819625 +0000
 @@ -1,5 +1,6 @@
  #include <libretro.h>
  #include <stdarg.h>
@@ -8,7 +8,7 @@ diff -ru /tmp/orig/src/backends/libretro.c ./src/backends/libretro.c
  #include <string.h>
  #include "platformdefs.h"
  #include "runner_keyboard.h"
-@@ -20,9 +21,34 @@
+@@ -20,9 +21,38 @@
  }
  void platformInitFunctions(Runner *r) { runner = r; }
  void platformExit(void) { runner = NULL; }
@@ -34,6 +34,10 @@ diff -ru /tmp/orig/src/backends/libretro.c ./src/backends/libretro.c
 +        fprintf(stderr, "[perf] fps=%.1f game=%.1fms present=%.1fms audio=%.1fms worst=%.1fms\n",
 +                perf_frames * 1e9 / (double)(t2 - perf_start), perf_game / 1e6 / perf_frames,
 +                perf_present / 1e6 / perf_frames, perf_audio / 1e6 / perf_frames, perf_worst / 1e6);
++        uint32_t misses, cachedKB, budgetKB;
++        SwRenderer_takeStats(&misses, &cachedKB, &budgetKB);
++        fprintf(stderr, "[atlas] misses=%u cached=%uKB budget=%uKB\n",
++                (unsigned)misses, (unsigned)cachedKB, (unsigned)budgetKB);
 +        fflush(stderr);
 +        perf_start = t2;
 +        perf_game = perf_present = perf_audio = perf_worst = 0;
@@ -43,7 +47,7 @@ diff -ru /tmp/orig/src/backends/libretro.c ./src/backends/libretro.c
  }
  void *platformGetProcAddress(const char *name) { (void)name; return NULL; }
  bool platformHandleEvents(void) {
-@@ -68,7 +94,7 @@
+@@ -68,7 +98,7 @@
  bool platformGetScaledWindowSize(int32_t *w, int32_t *h) { return platformGetWindowSize(w,h); }
  void platformSetWindowSize(int32_t w, int32_t h) { (void)w; (void)h; }
  void platformSetWindowTitle(const char *title) { (void)title; }
@@ -52,9 +56,9 @@ diff -ru /tmp/orig/src/backends/libretro.c ./src/backends/libretro.c
  
  void platformLog(const logType type, const char *format, va_list args) {
      (void)type; vfprintf(stderr, format, args);
-diff -ru /tmp/orig/src/data_win.c ./src/data_win.c
---- /tmp/orig/src/data_win.c	2026-12-29 19:49:05.620135777 +0000
-+++ ./src/data_win.c	2026-12-29 19:49:05.646642407 +0000
+diff -ruN a/src/data_win.c b/src/data_win.c
+--- a/src/data_win.c	2026-12-29 23:07:21.150002778 +0000
++++ b/src/data_win.c	2026-12-29 23:07:21.170831147 +0000
 @@ -2614,9 +2614,13 @@
  
  static void resolveExternalTextures(BinaryReader* reader, DataWin* dw) {
@@ -78,9 +82,9 @@ diff -ru /tmp/orig/src/data_win.c ./src/data_win.c
  }
  
  static void parseTXTR(BinaryReader* reader, DataWin* dw, size_t chunkEnd, bool loadTextureDataLazily) {
-diff -ru /tmp/orig/src/loop.c ./src/loop.c
---- /tmp/orig/src/loop.c	2026-12-29 19:49:05.620905453 +0000
-+++ ./src/loop.c	2026-12-29 19:49:05.647110757 +0000
+diff -ruN a/src/loop.c b/src/loop.c
+--- a/src/loop.c	2026-12-29 23:07:21.150654393 +0000
++++ b/src/loop.c	2026-12-29 23:07:21.171203076 +0000
 @@ -606,7 +606,7 @@
              options.parseTxtr = false;
          } while(0);
@@ -90,9 +94,9 @@ diff -ru /tmp/orig/src/loop.c ./src/loop.c
          if (!args.headless)
              options.parseAudo = true;
  #endif
-diff -ru /tmp/orig/src/sf2000/sf2000_audio.c ./src/sf2000/sf2000_audio.c
---- /tmp/orig/src/sf2000/sf2000_audio.c	2026-12-29 19:49:05.621732468 +0000
-+++ ./src/sf2000/sf2000_audio.c	2026-12-29 19:49:05.647560489 +0000
+diff -ruN a/src/sf2000/sf2000_audio.c b/src/sf2000/sf2000_audio.c
+--- a/src/sf2000/sf2000_audio.c	2026-12-29 23:07:21.151491700 +0000
++++ b/src/sf2000/sf2000_audio.c	2026-12-29 23:07:21.173836613 +0000
 @@ -36,7 +36,14 @@
  #define SF2000_AUDIO_CHANNELS 2
  
@@ -136,9 +140,9 @@ diff -ru /tmp/orig/src/sf2000/sf2000_audio.c ./src/sf2000/sf2000_audio.c
      s_sample_phase += SF2000_AUDIO_RATE;
      unsigned samples = s_sample_phase / 60;
      s_sample_phase %= 60;
-diff -ru /tmp/orig/src/sf3000/main.c ./src/sf3000/main.c
---- /tmp/orig/src/sf3000/main.c	2026-12-29 19:49:05.621778523 +0000
-+++ ./src/sf3000/main.c	2026-12-29 19:49:05.647793419 +0000
+diff -ruN a/src/sf3000/main.c b/src/sf3000/main.c
+--- a/src/sf3000/main.c	2026-12-29 23:07:21.151529392 +0000
++++ b/src/sf3000/main.c	2026-12-29 23:07:21.174008965 +0000
 @@ -55,7 +55,7 @@
  void retro_get_system_av_info(struct retro_system_av_info *info) {
      memset(info, 0, sizeof(*info));
@@ -157,3 +161,336 @@ diff -ru /tmp/orig/src/sf3000/main.c ./src/sf3000/main.c
      SwRenderer_setConfig(&config);
  
      CommandLineArgs args = {0};
+diff -ruN a/src/sw_renderer/atlas.c b/src/sw_renderer/atlas.c
+--- a/src/sw_renderer/atlas.c	2026-12-29 23:07:21.151593460 +0000
++++ b/src/sw_renderer/atlas.c	2026-12-29 23:07:21.174171506 +0000
+@@ -100,6 +100,9 @@
+     atlas->pixels = fopen(path, "rb");
+     if (!atlas->pixels) { free(recs); return false; }
+ 
++    atlas->byIndex = (SwAtlasBlock**)calloc(count, sizeof(SwAtlasBlock*));
++    if (!atlas->byIndex) { fclose(atlas->pixels); free(recs); return false; }
++
+     atlas->records = recs;
+     atlas->count   = count;
+     return true;
+@@ -109,6 +112,7 @@
+     if (atlas->pixels) fclose(atlas->pixels);
+     free(atlas->records);
+     SwAtlasCache_clear(atlas);
++    free(atlas->byIndex);
+     memset(atlas, 0, sizeof(*atlas));
+ }
+ 
+@@ -123,29 +127,26 @@
+ /* ------------------------------------------------------------------- cache -- */
+ 
+ static SwAtlasBlock* cacheFind(SwAtlas* atlas, int32_t tpagIndex) {
+-    SwAtlasBlock* b = atlas->lruHead;
+-    while (b) {
+-        if (b->tpagIndex == tpagIndex) return b;
+-        b = b->next;
+-    }
+-    return NULL;
++    if (tpagIndex < 0 || (uint32_t)tpagIndex >= atlas->count) return NULL;
++    return atlas->byIndex[tpagIndex];
+ }
+ 
+ static void cacheUnlink(SwAtlas* atlas, SwAtlasBlock* b) {
+     if (b->prev) b->prev->next = b->next; else atlas->lruHead = b->next;
+-    if (b->next) b->next->prev = b->prev;
++    if (b->next) b->next->prev = b->prev; else atlas->lruTail = b->prev;
+     b->prev = b->next = NULL;
+ }
+ 
+ static void cachePushFront(SwAtlas* atlas, SwAtlasBlock* b) {
+     b->prev = NULL;
+     b->next = atlas->lruHead;
+-    if (b->next) b->next->prev = b;
++    if (b->next) b->next->prev = b; else atlas->lruTail = b;
+     atlas->lruHead = b;
+ }
+ 
+ static void cacheDrop(SwAtlas* atlas, SwAtlasBlock* b) {
+     cacheUnlink(atlas, b);
++    atlas->byIndex[b->tpagIndex] = NULL;
+     atlas->cacheBytes -= b->bytes;
+     atlas->blockCount--;
+     free(b->pixels);
+@@ -162,8 +163,7 @@
+ 
+ /* Evict from the tail until there is room for `bytes`. */
+ static void cacheMakeRoom(SwAtlas* atlas, uint32_t bytes) {
+-    SwAtlasBlock* tail = NULL;
+-    for (SwAtlasBlock* b = atlas->lruHead; b; b = b->next) tail = b;
++    SwAtlasBlock* tail = atlas->lruTail;
+     while (tail && atlas->cacheBytes + bytes > atlas->cacheBudget) {
+         SwAtlasBlock* victim = tail;
+         tail = victim->prev;
+@@ -238,6 +238,7 @@
+     b->pinned = true;
+     b->hasAlpha = hasAlpha;
+     cachePushFront(atlas, b);
++    atlas->byIndex[tpagIndex] = b;
+     atlas->cacheBytes += b->bytes;
+     atlas->blockCount++;
+     return b;
+diff -ruN a/src/sw_renderer/atlas.h b/src/sw_renderer/atlas.h
+--- a/src/sw_renderer/atlas.h	2026-12-29 23:07:21.151602555 +0000
++++ b/src/sw_renderer/atlas.h	2026-12-29 23:07:21.174183904 +0000
+@@ -64,6 +64,8 @@
+     FILE*    pixels;
+ 
+     SwAtlasBlock* lruHead;
++    SwAtlasBlock* lruTail;
++    SwAtlasBlock** byIndex;   /* one slot per TPAG, NULL when not cached */
+     uint32_t cacheBytes;
+     uint32_t cacheBudget;
+     uint32_t blockCount;
+diff -ruN a/src/sw_renderer/sw_renderer.c b/src/sw_renderer/sw_renderer.c
+--- a/src/sw_renderer/sw_renderer.c	2026-12-29 23:07:21.151610190 +0000
++++ b/src/sw_renderer/sw_renderer.c	2026-12-29 23:07:21.174192199 +0000
+@@ -105,8 +105,12 @@
+     return (uint16_t)((r5 << 11) | (g6 << 5) | b5);
+ }
+ 
++/* Marks an empty surface pixel. The colour LUT never produces green == 1. */
++#define SW_KEY 0xF83F
++
+ /* src * a + dst * (255 - a), all 8-bit. */
+ static inline uint16_t blendRgb565(uint16_t src, uint16_t dst, int32_t a) {
++    if (dst == SW_KEY) dst = 0;
+     int32_t r = (((src >> 11) & 0x1F) * a + ((dst >> 11) & 0x1F) * (255 - a)) >> 8;
+     int32_t g = (((src >> 5) & 0x3F) * a + ((dst >> 5) & 0x3F) * (255 - a)) >> 8;
+     int32_t b = ((src & 0x1F) * a + (dst & 0x1F) * (255 - a)) >> 8;
+@@ -133,6 +137,12 @@
+     int32_t portX, portY;
+     bool    inGui;
+ 
++    /* screen transform, saved while drawing into a surface */
++    bool    onSurface;
++    int32_t savedViewX, savedViewY, savedPortX, savedPortY;
++    float   savedScaleX, savedScaleY;
++    bool    savedInGui;
++
+     bool    atlasOpen;
+     bool    bilinear;
+     bool    debugOverlay;
+@@ -206,6 +216,15 @@
+ #endif
+ }
+ 
++void SwRenderer_takeStats(uint32_t* misses, uint32_t* cachedKB, uint32_t* budgetKB) {
++    *misses = *cachedKB = *budgetKB = 0;
++    if (g_sw == NULL) return;
++    *misses = g_sw->atlas.cacheMisses;
++    *cachedKB = g_sw->atlas.cacheBytes / 1024;
++    *budgetKB = g_sw->atlas.cacheBudget / 1024;
++    g_sw->atlas.cacheMisses = 0;
++}
++
+ static bool ensureFramebuffer(SwRenderer* sw, int32_t w, int32_t h) {
+     if (w <= 0 || h <= 0) return false;
+     if (w > SF2000_PANEL_W) w = SF2000_PANEL_W;
+@@ -364,6 +383,8 @@
+ typedef struct {
+     int32_t r8, g8, b8;   /* 0..255 multipliers */
+     bool    isWhite;
++    bool    fog;          /* replace every drawn RGB with fogC, keep alpha */
++    uint16_t fogC;
+ } SwTint;
+ 
+ static inline SwTint makeTint(uint32_t color) {
+@@ -371,12 +392,15 @@
+     t.r8 = BGR_R(color);
+     t.g8 = BGR_G(color);
+     t.b8 = BGR_B(color);
+-    t.isWhite = (t.r8 == 255 && t.g8 == 255 && t.b8 == 255);
++    t.fog = g_sw != NULL && g_sw->fogEnable;
++    t.fogC = t.fog ? bgrToRgb565(g_sw->fogColor) : 0;
++    t.isWhite = !t.fog && (t.r8 == 255 && t.g8 == 255 && t.b8 == 255);
+     return t;
+ }
+ 
+ /* RGBA4444 texel -> RGB565, honouring an 8-bit colour tint. */
+ static inline uint16_t shadeTexel(uint16_t p, SwTint tint) {
++    if (tint.fog) return tint.fogC;
+     if (tint.isWhite)
+         return rgb444To565Lut[(p >> 4) & 0x0FFF];
+ 
+@@ -442,6 +466,23 @@
+         return;
+     }
+ 
++    /* 1:1 white sprites with transparency: no per-pixel stepping, clamping or tint. */
++    if (tint.isWhite && !flipX && !flipY && stepX == 65536 && stepY == 65536 &&
++        gAlpha >= 255 && blendOn && !sw->alphaTestEnable &&
++        sx >= 0 && sy >= 0 && sx + sw_ <= blk->w && sy + sh_ <= blk->h) {
++        for (int32_t row = 0; row < h; row++) {
++            const uint16_t* s = blk->pixels + (size_t)(sy + y0 - dy + row) * blk->w + sx + (x0 - dx);
++            uint16_t* d = sw->target + (size_t)(y0 + row) * sw->targetW + x0;
++            for (int32_t col = 0; col < w; col++) {
++                uint16_t p = s[col];
++                int32_t a4 = p & 0xF;
++                if (a4 == 15) d[col] = rgb444To565Lut[p >> 4];
++                else if (a4 != 0) d[col] = blendRgb565(rgb444To565Lut[p >> 4], d[col], (255 * a4 * 17) >> 8);
++            }
++        }
++        return;
++    }
++
+     int32_t currYFix = startYFix;
+     bool downscale = (stepX >= 98304 || stepY >= 98304);
+ 
+@@ -944,9 +985,33 @@
+     sw->surfaceCapacity = cap;
+ }
+ 
++static void leaveSurface(SwRenderer* sw) {
++    if (!sw->onSurface) return;
++    sw->viewX = sw->savedViewX; sw->viewY = sw->savedViewY;
++    sw->portX = sw->savedPortX; sw->portY = sw->savedPortY;
++    sw->scaleX = sw->savedScaleX; sw->scaleY = sw->savedScaleY;
++    sw->inGui = sw->savedInGui;
++    sw->onSurface = false;
++}
++
++static void enterSurface(SwRenderer* sw) {
++    if (!sw->onSurface) {
++        sw->savedViewX = sw->viewX; sw->savedViewY = sw->viewY;
++        sw->savedPortX = sw->portX; sw->savedPortY = sw->portY;
++        sw->savedScaleX = sw->scaleX; sw->savedScaleY = sw->scaleY;
++        sw->savedInGui = sw->inGui;
++        sw->onSurface = true;
++    }
++    sw->viewX = sw->viewY = sw->portX = sw->portY = 0;
++    sw->scaleX = sw->scaleY = 1.0f;
++    sw->inGui = false;
++}
++
+ static int32_t swCreateSurface(Renderer* renderer, int32_t width, int32_t height) {
+     SwRenderer* sw = (SwRenderer*)renderer;
+     if (width <= 0 || height <= 0) return -1;
++    if (width > SF2000_PANEL_W * 2 || height > SF2000_PANEL_H * 2)
++        logWarn("SW renderer: surface %dx%d clamped\n", (int)width, (int)height);
+     if (width > SF2000_PANEL_W * 2) width = SF2000_PANEL_W * 2;
+     if (height > SF2000_PANEL_H * 2) height = SF2000_PANEL_H * 2;
+ 
+@@ -954,6 +1019,7 @@
+         if (sw->surfaceLive[i]) continue;
+         uint16_t* px = (uint16_t*)safeCalloc((size_t)width * height, sizeof(uint16_t));
+         if (px == NULL) return -1;
++        for (size_t k = 0; k < (size_t)width * height; k++) px[k] = SW_KEY;
+         sw->surfacePixels[i] = px;
+         sw->surfaceW[i] = width;
+         sw->surfaceH[i] = height;
+@@ -963,6 +1029,7 @@
+     ensureSurfaceCapacity(sw, sw->surfaceCount + 1);
+     uint16_t* px = (uint16_t*)safeCalloc((size_t)width * height, sizeof(uint16_t));
+     if (px == NULL) return -1;
++    for (size_t k = 0; k < (size_t)width * height; k++) px[k] = SW_KEY;
+     sw->surfacePixels[sw->surfaceCount] = px;
+     sw->surfaceW[sw->surfaceCount] = width;
+     sw->surfaceH[sw->surfaceCount] = height;
+@@ -984,6 +1051,7 @@
+         sw->target = sw->fb;
+         sw->targetW = sw->fbW;
+         sw->targetH = sw->fbH;
++        leaveSurface(sw);
+     }
+     free(sw->surfacePixels[surfaceID]);
+     sw->surfacePixels[surfaceID] = NULL;
+@@ -1002,10 +1070,12 @@
+ 
+     uint16_t* px = (uint16_t*)safeCalloc((size_t)width * height, sizeof(uint16_t));
+     if (px == NULL) return;
++    for (size_t k = 0; k < (size_t)width * height; k++) px[k] = SW_KEY;
+     if (sw->target == sw->surfacePixels[surfaceID]) {
+         sw->target = sw->fb;
+         sw->targetW = sw->fbW;
+         sw->targetH = sw->fbH;
++        leaveSurface(sw);
+     }
+     free(sw->surfacePixels[surfaceID]);
+     sw->surfacePixels[surfaceID] = px;
+@@ -1020,6 +1090,7 @@
+         sw->target = sw->fb;
+         sw->targetW = sw->fbW;
+         sw->targetH = sw->fbH;
++        leaveSurface(sw);
+         return true;
+     }
+     if (surfaceID < 0 || (uint32_t)surfaceID >= sw->surfaceCount) return false;
+@@ -1027,6 +1098,7 @@
+     sw->target = sw->surfacePixels[surfaceID];
+     sw->targetW = sw->surfaceW[surfaceID];
+     sw->targetH = sw->surfaceH[surfaceID];
++    enterSurface(sw);
+     return true;
+ }
+ 
+@@ -1102,7 +1174,10 @@
+             if (sxi < 0) sxi = 0;
+             if (sxi >= sw_) sxi = sw_ - 1;
+             uint16_t c = srow[sxi];
+-            if (!tint.isWhite) {
++            if (c == SW_KEY) continue;
++            if (tint.fog) {
++                c = tint.fogC;
++            } else if (!tint.isWhite) {
+                 /* Surfaces carry no alpha, so tinting is a straight channel scale. */
+                 int32_t r = (int32_t)((c >> 11) & 0x1F) * tint.r8 >> 8;
+                 int32_t g = (int32_t)((c >> 5) & 0x3F) * tint.g8 >> 8;
+@@ -1231,7 +1306,8 @@
+             p[0] = (uint8_t)(((c >> 11) & 0x1F) << 3);
+             p[1] = (uint8_t)(((c >> 5) & 0x3F) << 2);
+             p[2] = (uint8_t)((c & 0x1F) << 3);
+-            p[3] = 255;
++            p[3] = (c == SW_KEY) ? 0 : 255;
++            if (c == SW_KEY) p[0] = p[1] = p[2] = 0;
+         }
+     }
+     return true;
+@@ -1289,7 +1365,9 @@
+ 
+     if (!sw->atlasOpen) {
+         if (SwAtlas_open(&sw->atlas, g_assetDir)) {
+-            sw->atlas.cacheBudget = 3u * 1024u * 1024u;    /* Keep peak use modest on low-RAM handhelds. */
++            /* SwAtlas_open zeroes the struct, so apply the configured size afterwards. */
++            sw->atlas.cacheBudget = (s_has_pending_cfg && s_pending_cfg.cacheBytes > 0)
++                                  ? (uint32_t)s_pending_cfg.cacheBytes : 3u * 1024u * 1024u;
+             sw->atlasOpen = true;
+             logInfo("SW renderer: atlas opened from %s (%u blocks)\n",
+                     g_assetDir, sw->atlas.count);
+@@ -1328,6 +1406,7 @@
+     sw->targetW = sw->fbW;
+     sw->targetH = sw->fbH;
+     sw->inGui = false;
++    sw->onSurface = false;
+ }
+ 
+ static void swEndFrameInit(Renderer* renderer) { (void)renderer; }
+@@ -1402,6 +1481,12 @@
+ 
+ static void swClearScreen(Renderer* renderer, uint32_t color, float alpha) {
+     SwRenderer* sw = (SwRenderer*)renderer;
++    if (sw->target != sw->fb) {
++        uint16_t c = (alpha < 0.5f) ? SW_KEY : bgrToRgb565(color);
++        size_t n = (size_t)sw->targetW * sw->targetH;
++        for (size_t i = 0; i < n; i++) sw->target[i] = c;
++        return;
++    }
+     fillRect(sw, 0, 0, sw->targetW, sw->targetH, color, alpha);
+ }
+ 
+diff -ruN a/src/sw_renderer/sw_renderer.h b/src/sw_renderer/sw_renderer.h
+--- a/src/sw_renderer/sw_renderer.h	2026-12-29 23:07:21.151633876 +0000
++++ b/src/sw_renderer/sw_renderer.h	2026-12-29 23:07:21.174221774 +0000
+@@ -46,4 +46,7 @@
+ /* Called by platformSwapBuffers() once per frame, from loop(). */
+ void SwRenderer_present(void);
+ 
++/* Atlas cache counters since the last call, plus current size. */
++void SwRenderer_takeStats(uint32_t* misses, uint32_t* cachedKB, uint32_t* budgetKB);
++
+ #endif /* _BS_SW_RENDERER_H_ */
