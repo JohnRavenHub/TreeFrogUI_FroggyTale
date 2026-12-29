@@ -1,0 +1,159 @@
+diff -ru /tmp/orig/src/backends/libretro.c ./src/backends/libretro.c
+--- /tmp/orig/src/backends/libretro.c	2026-12-29 19:49:05.619931289 +0000
++++ ./src/backends/libretro.c	2026-12-29 19:49:05.648117150 +0000
+@@ -1,5 +1,6 @@
+ #include <libretro.h>
+ #include <stdarg.h>
++#include <stdio.h>
+ #include <string.h>
+ #include "platformdefs.h"
+ #include "runner_keyboard.h"
+@@ -20,9 +21,34 @@
+ }
+ void platformInitFunctions(Runner *r) { runner = r; }
+ void platformExit(void) { runner = NULL; }
++/* Every 60 frames, log real fps and where the time goes. "game" is logic and drawing. */
++static uint64_t perf_start, perf_resume, perf_game, perf_present, perf_audio, perf_worst;
++static unsigned perf_frames;
+ void platformSwapBuffers(void) {
++    uint64_t t0 = nowNanos();
+     SwRenderer_present();
++    uint64_t t1 = nowNanos();
+     Sf2000AudioSystem_renderFrame();
++    uint64_t t2 = nowNanos();
++    if (perf_resume) {
++        uint64_t game = t0 - perf_resume;
++        perf_game += game;
++        perf_present += t1 - t0;
++        perf_audio += t2 - t1;
++        if (t2 - perf_resume > perf_worst) perf_worst = t2 - perf_resume;
++        perf_frames++;
++    }
++    if (!perf_start) perf_start = t2;
++    if (perf_frames >= 60) {
++        fprintf(stderr, "[perf] fps=%.1f game=%.1fms present=%.1fms audio=%.1fms worst=%.1fms\n",
++                perf_frames * 1e9 / (double)(t2 - perf_start), perf_game / 1e6 / perf_frames,
++                perf_present / 1e6 / perf_frames, perf_audio / 1e6 / perf_frames, perf_worst / 1e6);
++        fflush(stderr);
++        perf_start = t2;
++        perf_game = perf_present = perf_audio = perf_worst = 0;
++        perf_frames = 0;
++    }
++    perf_resume = t2;
+ }
+ void *platformGetProcAddress(const char *name) { (void)name; return NULL; }
+ bool platformHandleEvents(void) {
+@@ -68,7 +94,7 @@
+ bool platformGetScaledWindowSize(int32_t *w, int32_t *h) { return platformGetWindowSize(w,h); }
+ void platformSetWindowSize(int32_t w, int32_t h) { (void)w; (void)h; }
+ void platformSetWindowTitle(const char *title) { (void)title; }
+-void platformSleepUntil(uint64_t time) { (void)time; libretro_yield_frame(); }
++void platformSleepUntil(uint64_t time) { (void)time; libretro_yield_frame(); perf_resume = nowNanos(); }
+ 
+ void platformLog(const logType type, const char *format, va_list args) {
+     (void)type; vfprintf(stderr, format, args);
+diff -ru /tmp/orig/src/data_win.c ./src/data_win.c
+--- /tmp/orig/src/data_win.c	2026-12-29 19:49:05.620135777 +0000
++++ ./src/data_win.c	2026-12-29 19:49:05.646642407 +0000
+@@ -2614,9 +2614,13 @@
+ 
+ static void resolveExternalTextures(BinaryReader* reader, DataWin* dw) {
+     if (!dw->tginOffset || !dw->txtr.textures) return;
++    // Per-chunk loading keeps only TXTR in memory, but TGIN lies outside it: read TGIN from the file.
++    BinaryReader saved = *reader;
++    if (reader->buffer && (dw->tginOffset < reader->bufferBase || dw->tginOffset >= reader->bufferBase + reader->bufferSize))
++        BinaryReader_clearBuffer(reader);
+     BinaryReader_seek(reader, dw->tginOffset);
+     uint32_t version = BinaryReader_readUint32(reader);
+-    if (version != 1) return;
++    if (version != 1) { *reader = saved; return; }
+     uint32_t count = 0;
+     uint32_t* groups = readPointerTable(reader, &count);
+     repeat(count, i) {
+@@ -2639,6 +2643,7 @@
+         }
+     }
+     free(groups);
++    *reader = saved;
+ }
+ 
+ static void parseTXTR(BinaryReader* reader, DataWin* dw, size_t chunkEnd, bool loadTextureDataLazily) {
+diff -ru /tmp/orig/src/loop.c ./src/loop.c
+--- /tmp/orig/src/loop.c	2026-12-29 19:49:05.620905453 +0000
++++ ./src/loop.c	2026-12-29 19:49:05.647110757 +0000
+@@ -606,7 +606,7 @@
+             options.parseTxtr = false;
+         } while(0);
+ #endif
+-#if defined(USE_MINIAUDIO) || defined(USE_OPENAL) || defined(PLATFORM_SF2000)
++#if defined(USE_MINIAUDIO) || defined(USE_OPENAL) || defined(PLATFORM_SF2000) || defined(PLATFORM_SF3000)
+         if (!args.headless)
+             options.parseAudo = true;
+ #endif
+diff -ru /tmp/orig/src/sf2000/sf2000_audio.c ./src/sf2000/sf2000_audio.c
+--- /tmp/orig/src/sf2000/sf2000_audio.c	2026-12-29 19:49:05.621732468 +0000
++++ ./src/sf2000/sf2000_audio.c	2026-12-29 19:49:05.647560489 +0000
+@@ -36,7 +36,14 @@
+ #define SF2000_AUDIO_CHANNELS 2
+ 
+ /* Distribute the fractional 367.5 samples/frame across alternating frames. */
++#ifdef PLATFORM_SF3000
++#include "gettime.h"
++#define MAX_SAMPLES_PER_FRAME (SF2000_AUDIO_RATE / 10) /* up to 100 ms after a slow frame */
++#define STREAM_SCRATCH_LEN 16384
++#else
+ #define MAX_SAMPLES_PER_FRAME ((SF2000_AUDIO_RATE + 59) / 60)
++#define STREAM_SCRATCH_LEN 4096
++#endif
+ 
+ #define AUDIO_STREAM_INDEX_BASE 300000
+ #define SOUND_INSTANCE_ID_BASE 100000
+@@ -136,7 +143,7 @@
+     /* For streamed BGM (OGG Vorbis) */
+     bool isStream;
+     stb_vorbis* vorbis;
+-    int16_t streamScratch[4096];
++    int16_t streamScratch[STREAM_SCRATCH_LEN];
+     int32_t scratchSamples;
+     int32_t scratchPos;
+ } SoundSlot;
+@@ -549,6 +556,18 @@
+ static int16_t s_mixOut[MAX_SAMPLES_PER_FRAME * SF2000_AUDIO_CHANNELS];
+ 
+ static unsigned samples_this_frame(void) {
++#ifdef PLATFORM_SF3000
++    /* Follow real time: the game runs at 30 fps or lower, so a fixed 1/60 s starves the output. */
++    static uint64_t last, rem;
++    uint64_t now = nowNanos();
++    uint64_t dt = last ? now - last : 33333333ull;
++    last = now;
++    if (dt > 100000000ull) dt = 100000000ull;
++    uint64_t total = dt * SF2000_AUDIO_RATE + rem;
++    rem = total % 1000000000ull;
++    unsigned n = (unsigned)(total / 1000000000ull);
++    return n > MAX_SAMPLES_PER_FRAME ? MAX_SAMPLES_PER_FRAME : n;
++#endif
+     s_sample_phase += SF2000_AUDIO_RATE;
+     unsigned samples = s_sample_phase / 60;
+     s_sample_phase %= 60;
+diff -ru /tmp/orig/src/sf3000/main.c ./src/sf3000/main.c
+--- /tmp/orig/src/sf3000/main.c	2026-12-29 19:49:05.621778523 +0000
++++ ./src/sf3000/main.c	2026-12-29 19:49:05.647793419 +0000
+@@ -55,7 +55,7 @@
+ void retro_get_system_av_info(struct retro_system_av_info *info) {
+     memset(info, 0, sizeof(*info));
+     info->geometry = (struct retro_game_geometry){WIDTH, HEIGHT, WIDTH, HEIGHT, 4.0f / 3.0f};
+-    info->timing = (struct retro_system_timing){60.0, 22050.0};
++    info->timing = (struct retro_system_timing){30.0, 22050.0};
+ }
+ 
+ bool retro_load_game(const struct retro_game_info *info) {
+@@ -123,7 +123,7 @@
+ static void game_main(void) {
+     enum retro_pixel_format format = RETRO_PIXEL_FORMAT_RGB565;
+     if (environment_cb) environment_cb(RETRO_ENVIRONMENT_SET_PIXEL_FORMAT, &format);
+-    SwRendererConfig config = {WIDTH, HEIGHT, 3 * 1024 * 1024, false, false};
++    SwRendererConfig config = {WIDTH, HEIGHT, 12 * 1024 * 1024, false, false};
+     SwRenderer_setConfig(&config);
+ 
+     CommandLineArgs args = {0};
