@@ -526,19 +526,66 @@
      if (src == NULL || srcW <= 0 || srcH <= 0) return;
      int32_t dw = (int32_t)lrintf(worldScaleX(sw, (float)srcW * xscale));
      int32_t dh = (int32_t)lrintf(worldScaleY(sw, (float)srcH * yscale));
-@@ -1102,7 +1191,10 @@
-             if (sxi < 0) sxi = 0;
-             if (sxi >= sw_) sxi = sw_ - 1;
+@@ -1088,6 +1177,16 @@
+     int32_t startXFix = (srcX << 16) + (int32_t)(((int64_t)(x0 - dx) * (int64_t)srcW << 16) / dw);
+     int32_t startYFix = (srcY << 16) + (int32_t)(((int64_t)(y0 - dy) * (int64_t)srcH << 16) / dh);
+ 
++    if (blendOn && gAlpha <= 0) return;   /* fully faded after-image: nothing to draw */
++
++    /* Choose the work once, not per pixel. a5 is alpha in 0..32 so that one
++     * multiply blends all three RGB565 channels. */
++    bool blend = blendOn && gAlpha < 255;
++    bool recolor = tint.fog || !tint.isWhite;
++    uint32_t a5 = (uint32_t)(gAlpha + 4) >> 3;
++    uint16_t lastIn = 0, lastOut = 0;
++    bool haveLast = false;
++
+     int32_t currYFix = startYFix;
+     for (int32_t row = 0; row < h; row++, currYFix += stepY) {
+         int32_t syPix = currYFix >> 16;
+@@ -1099,17 +1198,32 @@
+ 
+         for (int32_t col = 0; col < w; col++, currXFix += stepX) {
+             int32_t sxi = currXFix >> 16;
+-            if (sxi < 0) sxi = 0;
+-            if (sxi >= sw_) sxi = sw_ - 1;
++            if ((uint32_t)sxi >= (uint32_t)sw_) sxi = sxi < 0 ? 0 : sw_ - 1;
              uint16_t c = srow[sxi];
 -            if (!tint.isWhite) {
+-                /* Surfaces carry no alpha, so tinting is a straight channel scale. */
+-                int32_t r = (int32_t)((c >> 11) & 0x1F) * tint.r8 >> 8;
+-                int32_t g = (int32_t)((c >> 5) & 0x3F) * tint.g8 >> 8;
+-                int32_t b = (int32_t)(c & 0x1F) * tint.b8 >> 8;
+-                c = (uint16_t)((r << 11) | (g << 5) | b);
 +            if (c == SW_KEY) continue;
-+            if (tint.fog) {
-+                c = tint.fogC;
-+            } else if (!tint.isWhite) {
-                 /* Surfaces carry no alpha, so tinting is a straight channel scale. */
-                 int32_t r = (int32_t)((c >> 11) & 0x1F) * tint.r8 >> 8;
-                 int32_t g = (int32_t)((c >> 5) & 0x3F) * tint.g8 >> 8;
-@@ -1231,7 +1323,8 @@
++            if (recolor) {
++                if (!haveLast || c != lastIn) {   /* sprites repeat colours in runs */
++                    lastIn = c;
++                    haveLast = true;
++                    if (tint.fog) {
++                        lastOut = tint.fogC;
++                    } else {
++                        int32_t r = (int32_t)((c >> 11) & 0x1F) * tint.r8 >> 8;
++                        int32_t g = (int32_t)((c >> 5) & 0x3F) * tint.g8 >> 8;
++                        int32_t b = (int32_t)(c & 0x1F) * tint.b8 >> 8;
++                        lastOut = (uint16_t)((r << 11) | (g << 5) | b);
++                    }
++                }
++                c = lastOut;
+             }
+-            d[col] = (!blendOn || gAlpha >= 255) ? c : blendRgb565(c, d[col], gAlpha);
++            if (blend) {
++                uint32_t under = d[col] == SW_KEY ? 0 : d[col];
++                uint32_t se = (c | ((uint32_t)c << 16)) & 0x07E0F81Fu;
++                uint32_t de = (under | (under << 16)) & 0x07E0F81Fu;
++                uint32_t m = (de + (((se - de) * a5) >> 5)) & 0x07E0F81Fu;
++                c = (uint16_t)(m | (m >> 16));
++            }
++            d[col] = c;
+         }
+     }
+ }
+@@ -1231,7 +1345,8 @@
              p[0] = (uint8_t)(((c >> 11) & 0x1F) << 3);
              p[1] = (uint8_t)(((c >> 5) & 0x3F) << 2);
              p[2] = (uint8_t)((c & 0x1F) << 3);
@@ -548,7 +595,7 @@
          }
      }
      return true;
-@@ -1289,7 +1382,9 @@
+@@ -1289,7 +1404,9 @@
  
      if (!sw->atlasOpen) {
          if (SwAtlas_open(&sw->atlas, g_assetDir)) {
@@ -559,7 +606,7 @@
              sw->atlasOpen = true;
              logInfo("SW renderer: atlas opened from %s (%u blocks)\n",
                      g_assetDir, sw->atlas.count);
-@@ -1328,6 +1423,7 @@
+@@ -1328,6 +1445,7 @@
      sw->targetW = sw->fbW;
      sw->targetH = sw->fbH;
      sw->inGui = false;
@@ -567,7 +614,7 @@
  }
  
  static void swEndFrameInit(Renderer* renderer) { (void)renderer; }
-@@ -1402,6 +1498,12 @@
+@@ -1402,6 +1520,12 @@
  
  static void swClearScreen(Renderer* renderer, uint32_t color, float alpha) {
      SwRenderer* sw = (SwRenderer*)renderer;
@@ -580,7 +627,7 @@
      fillRect(sw, 0, 0, sw->targetW, sw->targetH, color, alpha);
  }
  
-@@ -1688,3 +1790,9 @@
+@@ -1688,3 +1812,9 @@
  
      return (Renderer*)sw;
  }
