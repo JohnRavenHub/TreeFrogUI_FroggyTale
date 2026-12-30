@@ -155,7 +155,7 @@
      for (int i = 0; i < MAX_AUDIO_STREAMS; i++) {
          if (sys->streams[i].active && sys->streams[i].filePath) {
              free(sys->streams[i].filePath);
-@@ -307,9 +338,10 @@
+@@ -307,9 +338,16 @@
      bool isCompressed = (sound->flags & AUDIO_ENTRY_FLAG_IS_COMPRESSED) != 0;
      bool inAudo = !isRegular || isEmbedded || isCompressed;
  
@@ -163,13 +163,19 @@
 -        DataWin_loadAudoIfNeeded(dw, (uint32_t)sound->audioFile);
 -        AudioEntry* entry = &dw->audo.entries[sound->audioFile];
 +    DataWin* group = inAudo ? groupData(sys, sound->audioGroup) : NULL;
++    static int logged = 0;
++    if (logged < 80) {
++        logged++;
++        fprintf(stderr, "[snd] %s group=%d file=%d count=%d\n", sound->name, (int)sound->audioGroup,
++                (int)sound->audioFile, group ? (int)group->audo.count : -1);
++    }
 +    if (group && sound->audioFile >= 0 && (uint32_t)sound->audioFile < group->audo.count) {
 +        DataWin_loadAudoIfNeeded(group, (uint32_t)sound->audioFile);
 +        AudioEntry* entry = &group->audo.entries[sound->audioFile];
          if (entry->present && entry->data) {
              const uint8_t* audioData = NULL;
              uint32_t audioLen = 0;
-@@ -549,6 +581,18 @@
+@@ -549,6 +587,18 @@
  static int16_t s_mixOut[MAX_SAMPLES_PER_FRAME * SF2000_AUDIO_CHANNELS];
  
  static unsigned samples_this_frame(void) {
@@ -320,11 +326,12 @@
      bool    atlasOpen;
      bool    bilinear;
      bool    debugOverlay;
-@@ -206,6 +216,15 @@
+@@ -206,6 +216,16 @@
  #endif
  }
  
 +void SwRenderer_takeStats(uint32_t* misses, uint32_t* cachedKB, uint32_t* budgetKB) {
++    void swProfDump(void); swProfDump();
 +    *misses = *cachedKB = *budgetKB = 0;
 +    if (g_sw == NULL) return;
 +    *misses = g_sw->atlas.cacheMisses;
@@ -336,7 +343,37 @@
  static bool ensureFramebuffer(SwRenderer* sw, int32_t w, int32_t h) {
      if (w <= 0 || h <= 0) return false;
      if (w > SF2000_PANEL_W) w = SF2000_PANEL_W;
-@@ -364,6 +383,8 @@
+@@ -249,8 +269,21 @@
+     *p = (a >= 255) ? (uint16_t)c : blendRgb565((uint16_t)c, *p, a);
+ }
+ 
++#include <stdio.h>
++#include <time.h>
++/* Temporary profiling: time and calls per draw routine. */
++static double prof_ms[4]; static unsigned prof_n[4];
++typedef struct { int i; struct timespec t; } ProfScope;
++static void profEnd(ProfScope* s) {
++    struct timespec e; clock_gettime(CLOCK_MONOTONIC, &e);
++    prof_ms[s->i] += (e.tv_sec - s->t.tv_sec) * 1e3 + (e.tv_nsec - s->t.tv_nsec) / 1e6;
++    prof_n[s->i]++;
++}
++#define PROF(k) __attribute__((cleanup(profEnd))) ProfScope ps_ = { k, {0, 0} }; clock_gettime(CLOCK_MONOTONIC, &ps_.t)
++
+ static void fillRect(SwRenderer* sw, int32_t x, int32_t y, int32_t w, int32_t h,
+                      uint32_t color, float alpha) {
++    PROF(0);
+     if (w <= 0 || h <= 0) return;
+     if (x < 0) { w += x; x = 0; }
+     if (y < 0) { h += y; y = 0; }
+@@ -310,6 +343,7 @@
+  * to c1. */
+ static void fillTriangle(SwRenderer* sw, float ax, float ay, float bx, float by,
+                          float cx, float cy, uint32_t color, float alpha) {
++    PROF(1);
+     float minYf = fminf(ay, fminf(by, cy));
+     float maxYf = fmaxf(ay, fmaxf(by, cy));
+     int32_t minY = (int32_t)floorf(minYf);
+@@ -364,6 +398,8 @@
  typedef struct {
      int32_t r8, g8, b8;   /* 0..255 multipliers */
      bool    isWhite;
@@ -345,7 +382,7 @@
  } SwTint;
  
  static inline SwTint makeTint(uint32_t color) {
-@@ -371,12 +392,15 @@
+@@ -371,12 +407,15 @@
      t.r8 = BGR_R(color);
      t.g8 = BGR_G(color);
      t.b8 = BGR_B(color);
@@ -362,7 +399,7 @@
      if (tint.isWhite)
          return rgb444To565Lut[(p >> 4) & 0x0FFF];
  
-@@ -442,6 +466,23 @@
+@@ -442,6 +481,23 @@
          return;
      }
  
@@ -386,7 +423,15 @@
      int32_t currYFix = startYFix;
      bool downscale = (stepX >= 98304 || stepY >= 98304);
  
-@@ -944,9 +985,33 @@
+@@ -598,6 +654,7 @@
+                        float xscale, float yscale, float angleDeg,
+                        float pivotX, float pivotY,
+                        uint32_t color, float alpha) {
++    PROF(2);
+     SwAtlasBlock* blk = SwAtlas_block(&sw->atlas, tpagIndex);
+     if (blk == NULL) return;
+     const SwAtlasRecord* rec = SwAtlas_record(&sw->atlas, tpagIndex);
+@@ -944,9 +1001,33 @@
      sw->surfaceCapacity = cap;
  }
  
@@ -420,7 +465,7 @@
      if (width > SF2000_PANEL_W * 2) width = SF2000_PANEL_W * 2;
      if (height > SF2000_PANEL_H * 2) height = SF2000_PANEL_H * 2;
  
-@@ -954,6 +1019,7 @@
+@@ -954,6 +1035,7 @@
          if (sw->surfaceLive[i]) continue;
          uint16_t* px = (uint16_t*)safeCalloc((size_t)width * height, sizeof(uint16_t));
          if (px == NULL) return -1;
@@ -428,7 +473,7 @@
          sw->surfacePixels[i] = px;
          sw->surfaceW[i] = width;
          sw->surfaceH[i] = height;
-@@ -963,6 +1029,7 @@
+@@ -963,6 +1045,7 @@
      ensureSurfaceCapacity(sw, sw->surfaceCount + 1);
      uint16_t* px = (uint16_t*)safeCalloc((size_t)width * height, sizeof(uint16_t));
      if (px == NULL) return -1;
@@ -436,7 +481,7 @@
      sw->surfacePixels[sw->surfaceCount] = px;
      sw->surfaceW[sw->surfaceCount] = width;
      sw->surfaceH[sw->surfaceCount] = height;
-@@ -984,6 +1051,7 @@
+@@ -984,6 +1067,7 @@
          sw->target = sw->fb;
          sw->targetW = sw->fbW;
          sw->targetH = sw->fbH;
@@ -444,7 +489,7 @@
      }
      free(sw->surfacePixels[surfaceID]);
      sw->surfacePixels[surfaceID] = NULL;
-@@ -1002,10 +1070,12 @@
+@@ -1002,10 +1086,12 @@
  
      uint16_t* px = (uint16_t*)safeCalloc((size_t)width * height, sizeof(uint16_t));
      if (px == NULL) return;
@@ -457,7 +502,7 @@
      }
      free(sw->surfacePixels[surfaceID]);
      sw->surfacePixels[surfaceID] = px;
-@@ -1020,6 +1090,7 @@
+@@ -1020,6 +1106,7 @@
          sw->target = sw->fb;
          sw->targetW = sw->fbW;
          sw->targetH = sw->fbH;
@@ -465,7 +510,7 @@
          return true;
      }
      if (surfaceID < 0 || (uint32_t)surfaceID >= sw->surfaceCount) return false;
-@@ -1027,6 +1098,7 @@
+@@ -1027,6 +1114,7 @@
      sw->target = sw->surfacePixels[surfaceID];
      sw->targetW = sw->surfaceW[surfaceID];
      sw->targetH = sw->surfaceH[surfaceID];
@@ -473,7 +518,15 @@
      return true;
  }
  
-@@ -1102,7 +1174,10 @@
+@@ -1063,6 +1151,7 @@
+                         int32_t srcX, int32_t srcY, int32_t srcW, int32_t srcH,
+                         float x, float y, float xscale, float yscale,
+                         uint32_t color, float alpha) {
++    PROF(3);
+     if (src == NULL || srcW <= 0 || srcH <= 0) return;
+     int32_t dw = (int32_t)lrintf(worldScaleX(sw, (float)srcW * xscale));
+     int32_t dh = (int32_t)lrintf(worldScaleY(sw, (float)srcH * yscale));
+@@ -1102,7 +1191,10 @@
              if (sxi < 0) sxi = 0;
              if (sxi >= sw_) sxi = sw_ - 1;
              uint16_t c = srow[sxi];
@@ -485,7 +538,7 @@
                  /* Surfaces carry no alpha, so tinting is a straight channel scale. */
                  int32_t r = (int32_t)((c >> 11) & 0x1F) * tint.r8 >> 8;
                  int32_t g = (int32_t)((c >> 5) & 0x3F) * tint.g8 >> 8;
-@@ -1231,7 +1306,8 @@
+@@ -1231,7 +1323,8 @@
              p[0] = (uint8_t)(((c >> 11) & 0x1F) << 3);
              p[1] = (uint8_t)(((c >> 5) & 0x3F) << 2);
              p[2] = (uint8_t)((c & 0x1F) << 3);
@@ -495,7 +548,7 @@
          }
      }
      return true;
-@@ -1289,7 +1365,9 @@
+@@ -1289,7 +1382,9 @@
  
      if (!sw->atlasOpen) {
          if (SwAtlas_open(&sw->atlas, g_assetDir)) {
@@ -506,7 +559,7 @@
              sw->atlasOpen = true;
              logInfo("SW renderer: atlas opened from %s (%u blocks)\n",
                      g_assetDir, sw->atlas.count);
-@@ -1328,6 +1406,7 @@
+@@ -1328,6 +1423,7 @@
      sw->targetW = sw->fbW;
      sw->targetH = sw->fbH;
      sw->inGui = false;
@@ -514,7 +567,7 @@
  }
  
  static void swEndFrameInit(Renderer* renderer) { (void)renderer; }
-@@ -1402,6 +1481,12 @@
+@@ -1402,6 +1498,12 @@
  
  static void swClearScreen(Renderer* renderer, uint32_t color, float alpha) {
      SwRenderer* sw = (SwRenderer*)renderer;
@@ -527,6 +580,16 @@
      fillRect(sw, 0, 0, sw->targetW, sw->targetH, color, alpha);
  }
  
+@@ -1688,3 +1790,9 @@
+ 
+     return (Renderer*)sw;
+ }
++
++void swProfDump(void) {
++    fprintf(stderr, "[draw] rect=%.0fms/%u tri=%.0fms/%u sprite=%.0fms/%u surface=%.0fms/%u\n",
++            prof_ms[0], prof_n[0], prof_ms[1], prof_n[1], prof_ms[2], prof_n[2], prof_ms[3], prof_n[3]);
++    for (int i = 0; i < 4; i++) { prof_ms[i] = 0; prof_n[i] = 0; }
++}
 --- a/src/sw_renderer/sw_renderer.h
 +++ b/src/sw_renderer/sw_renderer.h
 @@ -46,4 +46,7 @@
